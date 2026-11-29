@@ -2828,6 +2828,23 @@ function Show-PluginsWindow {
         try {
             $raw = ConvertFrom-Json -InputObject (Get-WebText "$($script:PluginsSite)/api/plugins")
             $st.Catalog = @(@($raw) | Where-Object { $_ -and $_.downloadUrl } | Sort-Object @{ Expression = { -[double]$_.downloadCount } })
+            # כמו חנות התוספים: אם הגרסה האחרונה של תוסף אינה תואמת לגרסת אוצריא המותקנת, משתמשים בגרסה הקודמת החדשה ביותר שכן תואמת
+            if ($appVer) {
+                $fits = { param($v) (-not $v.compatibleWith -or (Compare-Ver $appVer ([string]$v.compatibleWith)) -ge 0) -and (-not $v.maxAppVersion -or (Compare-Ver $appVer ([string]$v.maxAppVersion)) -le 0) }
+                foreach ($p in $st.Catalog) {
+                    if (& $fits $p) { continue }
+                    $best = $null
+                    foreach ($v in @($p.versions)) {
+                        if (-not $v -or -not $v.downloadUrl -or -not (& $fits $v)) { continue }
+                        if (-not $best -or (Compare-Ver ([string]$v.version) ([string]$best.version)) -gt 0) { $best = $v }
+                    }
+                    if (-not $best) { continue }
+                    $p | Add-Member -NotePropertyName NewerVersion -NotePropertyValue @{ Version = [string]$p.version; Needs = [string]$p.compatibleWith } -Force
+                    foreach ($f in 'version', 'status', 'compatibleWith', 'maxAppVersion', 'requiresNetwork', 'pluginFileSize', 'sha256', 'downloadUrl') {
+                        $p | Add-Member -NotePropertyName $f -NotePropertyValue $best.$f -Force
+                    }
+                }
+            }
             $lblStat.Text = ''
         } catch {
             $st.Catalog = @(); $lblStat.Text = "שגיאה בטעינת רשימת התוספים: $($_.Exception.Message)"
@@ -2859,6 +2876,7 @@ function Show-PluginsWindow {
         if (-not $txt) { $txt = [string]$p.description }
         $extra = "מזהה: $($p.pluginUid)   ·   דורש אוצריא $($p.compatibleWith) ומעלה"
         if ($p.requiresNetwork) { $extra += '   ·   דורש אינטרנט' }
+        if ($p.NewerVersion) { $extra += "   ·   מותקנת גרסה תואמת; הגרסה החדשה $($p.NewerVersion.Version) דורשת אוצריא $($p.NewerVersion.Needs)" }
         $lblDesc.Text = "$($p.name): $txt`n$extra"
     })
 
